@@ -1,9 +1,12 @@
 -- oO ( circles ) Oo
--- v1.6.3 @jakecarter
+-- v1.6.4 @jakecarter
 -- llllllll.co/t/22951
 -- 
 -- ENC 2 & 3 move cursor
 -- ENC 1: engine.cutoff
+-- KEY 2 + ENC 1: root note
+-- KEY 2 + ENC 2: wiggle circle (under cursor, else random)
+-- KEY 2 + ENC 3: relocate ~2/3 of circles
 -- 
 -- KEY 3: Place circle
 -- KEY 2: Remove circle at cursor
@@ -30,6 +33,13 @@ local message = nil
 local active_note_age_map = {}
 local scale_names = {}
 local isRunning = true
+local k2_held = false
+local k2_used_as_mod = false
+local param_flash = nil -- { label, value, until_t }
+local wiggle_target = nil -- sticky circle while K2 held + E2
+local scatter_targets = nil -- sticky 2/3 subset while K2 held
+local scatter_last_t = 0
+local SCATTER_COOLDOWN = 0.35 -- seconds between scatters while K2 held
 
 -- enums
 local outputs = { audio = 1, midi = 2, crow = 3, crow_jf = 4 }
@@ -242,6 +252,22 @@ function noteForCircle(circle)
   return note
 end
 
+function show_param_flash(label, value_str)
+  param_flash = {
+    label = label,
+    value = value_str,
+    until_t = util.time() + 1.0
+  }
+  redraw()
+  clock.run(function()
+    clock.sleep(1.05)
+    if param_flash and util.time() >= param_flash.until_t then
+      param_flash = nil
+      redraw()
+    end
+  end)
+end
+
 function handleCircleBurst(circle)
   local note = noteForCircle(circle)
 
@@ -296,6 +322,13 @@ function redraw()
       screen.close()
       screen.stroke()
     end)
+
+    -- momentary param feedback while adjusting (e.g. root note)
+    if param_flash and util.time() < param_flash.until_t then
+      screen.level(15)
+      screen.move(64, 10)
+      screen.text_center(param_flash.label .. " " .. param_flash.value)
+    end
   end
   
   screen.update()
@@ -314,14 +347,36 @@ function key(n,z)
     else
       libc.addCircle()
     end
-  elseif n == 2 and z == 1 then
-    if message then
-      message = nil
+  elseif n == 2 then
+    if z == 1 then
+      k2_held = true
+      k2_used_as_mod = false
+      wiggle_target = nil
+      -- new K2 hold: pick a fresh scatter subset on first E3
+      scatter_targets = nil
+      scatter_last_t = 0
+      if message then
+        message = nil
+        k2_used_as_mod = true -- cancel confirm; don't remove on release
+        redraw()
+      end
     else
-      local removedCircle = libc.removeCircleAt()
-      local note = noteForCircle(removedCircle)
-      midi_out_device:send({type="note_off", note=note, ch=midi_out_channel})
-      active_note_age_map[note] = nil
+      k2_held = false
+      wiggle_target = nil
+      scatter_targets = nil
+      scatter_last_t = 0
+      if not k2_used_as_mod then
+        local removedCircle = libc.removeCircleAt()
+        if removedCircle then
+          local note = noteForCircle(removedCircle)
+          if midi_out_device then
+            midi_out_device:send({type="note_off", note=note, ch=midi_out_channel})
+          end
+          active_note_age_map[note] = nil
+        end
+      end
+      k2_used_as_mod = false
+      redraw()
     end
   elseif n == 1 and z == 1 then
     message = UI.Message.new({"Remove all circles?.", "", "KEY2 to cancel", "KEY3 to confirm"})
@@ -330,11 +385,62 @@ end
 
 function enc(n,d)
   if n == 1 then
-    params:delta("cutoff", d)
+    if k2_held then
+      params:delta("root_note", d)
+      k2_used_as_mod = true
+      show_param_flash("root", params:string("root_note"))
+      return
+    else
+      params:delta("cutoff", d)
+    end
   elseif n == 2 then
-    libc.updateCursor(d,0)
+    if k2_held then
+      k2_used_as_mod = true
+      -- sticky target for this K2 hold: under cursor, else random
+      if not libc.hasCircle(wiggle_target) then
+        wiggle_target = libc.circleAt() or libc.randomCircle()
+      end
+      if wiggle_target then
+        local steps = math.max(1, math.abs(d))
+        for _ = 1, steps do
+          libc.wiggleCircle(wiggle_target, 3)
+        end
+        local note = noteForCircle(wiggle_target)
+        local name = music_util.note_num_to_name(note, true)
+        show_param_flash("wiggle", name)
+      else
+        show_param_flash("wiggle", "—")
+      end
+      return
+    else
+      libc.updateCursor(d,0)
+    end
   elseif n == 3 then
-    libc.updateCursor(0,d)
+    if k2_held then
+      k2_used_as_mod = true
+      if libc.circleCount() == 0 then
+        show_param_flash("scatter", "—")
+        return
+      end
+      -- lock movable subset for this K2 hold (protected 1/3 never changes)
+      if scatter_targets == nil then
+        scatter_targets = libc.pickCirclesFraction(2 / 3)
+      end
+      local now = util.time()
+      if scatter_last_t > 0 and (now - scatter_last_t) < SCATTER_COOLDOWN then
+        return -- ignore encoder chatter; subset stays locked
+      end
+      local moved = libc.relocateCircles(scatter_targets)
+      scatter_last_t = now
+      if moved > 0 then
+        show_param_flash("scatter", moved .. "/" .. libc.circleCount())
+      else
+        show_param_flash("scatter", "—")
+      end
+      return
+    else
+      libc.updateCursor(0,d)
+    end
   end
   redraw()
 end

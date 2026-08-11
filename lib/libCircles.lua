@@ -15,6 +15,13 @@
 --   updateCursor(dx, dy) - updates p with the given x, y deltas
 --   getState() - serializable snapshot of circles + cursor (for PSET save)
 --   setState(state) - restore from getState() snapshot (for PSET load)
+--   circleAt(p) - first circle containing p (default cursor), or nil
+--   randomCircle() - random circle, or nil if empty
+--   circleCount() - number of circles
+--   wiggleCircle(c, amount) - random position nudge for one circle (clamped on screen)
+--   pickCirclesFraction(fraction) - pick that fraction of circles (refs); rest stay protected
+--   relocateCircles(list) - move given circle refs to new random positions; returns count moved
+--   relocateFraction(fraction) - pick + relocate once (no sticky subset)
 
 local math_helpers = include("lib/math_helpers")
 math.randomseed(os.time())
@@ -149,6 +156,107 @@ function libCircles.setState(state)
     libCircles.p.x = state.cursor.x or libCircles.p.x
     libCircles.p.y = state.cursor.y or libCircles.p.y
   end
+end
+
+--- number of active circles
+function libCircles.circleCount()
+  return #libCircles._circles
+end
+
+--- returns true if c is still in the circle list
+function libCircles.hasCircle(c)
+  if c == nil then return false end
+  for i = 1, #libCircles._circles do
+    if libCircles._circles[i] == c then return true end
+  end
+  return false
+end
+
+--- first circle that contains p (default: cursor), or nil
+function libCircles.circleAt(p)
+  p = p or libCircles.p
+  for i = 1, #libCircles._circles do
+    local c = libCircles._circles[i]
+    if libCircles._isPointInCircle(p, c) then
+      return c
+    end
+  end
+  return nil
+end
+
+--- a random circle, or nil if none
+function libCircles.randomCircle()
+  local n = #libCircles._circles
+  if n == 0 then return nil end
+  return libCircles._circles[math.random(n)]
+end
+
+--- random on-screen nudge of one circle's position (radius unchanged)
+-- @param c circle table
+-- @param amount max pixels per axis (default 3)
+function libCircles.wiggleCircle(c, amount)
+  if c == nil then return end
+  amount = amount or 3
+  if amount < 1 then amount = 1 end
+  c.x = math_helpers.clamp(
+    c.x + math.random(-amount, amount),
+    0,
+    libCircles.screen_width - 1
+  )
+  c.y = math_helpers.clamp(
+    c.y + math.random(-amount, amount),
+    0,
+    libCircles.screen_height - 1
+  )
+end
+
+--- pick about `fraction` of circles (returns list of circle refs).
+-- used to lock a movable subset for the duration of a modifier hold.
+-- @param fraction 0..1 (e.g. 2/3)
+function libCircles.pickCirclesFraction(fraction)
+  local n = #libCircles._circles
+  if n == 0 then return {} end
+
+  fraction = fraction or (2 / 3)
+  local n_move = math.floor(n * fraction + 0.5)
+  if n_move < 1 then n_move = 1 end
+  if n_move > n then n_move = n end
+
+  local idx = {}
+  for i = 1, n do idx[i] = i end
+  for i = n, 2, -1 do
+    local j = math.random(i)
+    idx[i], idx[j] = idx[j], idx[i]
+  end
+
+  local picked = {}
+  for i = 1, n_move do
+    picked[i] = libCircles._circles[idx[i]]
+  end
+  return picked
+end
+
+--- move given circle refs to new random on-screen positions (skips removed).
+-- @param list array of circle tables
+-- @return number moved
+function libCircles.relocateCircles(list)
+  if list == nil then return 0 end
+  local moved = 0
+  for i = 1, #list do
+    local c = list[i]
+    if libCircles.hasCircle(c) then
+      c.x = math.random(0, libCircles.screen_width - 1)
+      c.y = math.random(0, libCircles.screen_height - 1)
+      moved = moved + 1
+    end
+  end
+  return moved
+end
+
+--- pick + relocate about `fraction` of circles once (no sticky subset).
+-- @param fraction 0..1 (e.g. 2/3)
+function libCircles.relocateFraction(fraction)
+  return libCircles.relocateCircles(libCircles.pickCirclesFraction(fraction))
 end
 
 --[[ 

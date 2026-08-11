@@ -191,4 +191,64 @@ assert(libc.p.x == 12 and libc.p.y == 34)
 libc.setState(nil) -- no-op
 assert(#libc._circles == 2)
 
+-- test circleAt / randomCircle / wiggle / relocateFraction
+libc.reset()
+assert(libc.circleAt() == nil)
+assert(libc.randomCircle() == nil)
+assert(libc.relocateFraction(2/3) == 0)
+assert(libc.circleCount() == 0)
+
+libc.addCircle(10, 10)
+libc._circles[1].r = 5
+libc.p.x = 10
+libc.p.y = 10
+assert(libc.circleAt() == libc._circles[1])
+libc.p.x = 100
+assert(libc.circleAt() == nil)
+assert(libc.randomCircle() == libc._circles[1])
+
+local c = libc._circles[1]
+local ox, oy = c.x, c.y
+libc.wiggleCircle(c, 2)
+assert(c.x >= 0 and c.x < libc.screen_width)
+assert(c.y >= 0 and c.y < libc.screen_height)
+
+libc.reset()
+for i = 1, 6 do libc.addCircle(i * 10, 20) end
+local before = {}
+for i = 1, 6 do before[i] = { x = libc._circles[i].x, y = libc._circles[i].y } end
+local moved = libc.relocateFraction(2/3)
+assert(moved == 4) -- round(6 * 2/3) = 4
+local changed = 0
+for i = 1, 6 do
+  if libc._circles[i].x ~= before[i].x or libc._circles[i].y ~= before[i].y then
+    changed = changed + 1
+  end
+end
+assert(changed == 4)
+
+-- sticky subset: same pick relocates only those circles across calls
+libc.reset()
+for i = 1, 6 do libc.addCircle(i * 10, 20) end
+local targets = libc.pickCirclesFraction(2/3)
+assert(#targets == 4)
+local protected = {}
+for i = 1, 6 do
+  local c = libc._circles[i]
+  local is_target = false
+  for j = 1, #targets do
+    if targets[j] == c then is_target = true; break end
+  end
+  if not is_target then
+    protected[#protected + 1] = { c = c, x = c.x, y = c.y }
+  end
+end
+assert(#protected == 2)
+libc.relocateCircles(targets)
+libc.relocateCircles(targets)
+for i = 1, #protected do
+  assert(protected[i].c.x == protected[i].x)
+  assert(protected[i].c.y == protected[i].y)
+end
+
 print("all tests passed!")
