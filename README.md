@@ -21,6 +21,15 @@ The size determines how long the sound will last. Larger circles will sound out 
 
 There are also a few parameters to adjust under the _KEY 1_ parameters page. Play around with those.
 
+### v1.6.4
+
+Hold:
+
+K2 + e1 to update the root note
+K2 + e2 to randomly change the location of the circle under the cursor. If no circles is under the cursor a random circle is selected. As long as you hold K2 the same circle will stay selected. This allow you to experiment with changing one "note/step" of your sequence.
+K2 + e3 will randomize all circles. This was meant to be a "randomize 1/3" but is not working correctly currently.
+
+
 ### v1.6.3
 
 - Fixed PSET save/load: circle layout (positions, radii) and cursor are now saved alongside each PSET. Previously only menu params were persisted, so loading a PSET appeared to do nothing to the composition.

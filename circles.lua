@@ -33,13 +33,20 @@ local message = nil
 local active_note_age_map = {}
 local scale_names = {}
 local isRunning = true
-local k2_held = false
+local k2_down = false
+local k2_down_t = 0
 local k2_used_as_mod = false
 local param_flash = nil -- { label, value, until_t }
 local wiggle_target = nil -- sticky circle while K2 held + E2
 local scatter_targets = nil -- sticky 2/3 subset while K2 held
 local scatter_last_t = 0
 local SCATTER_COOLDOWN = 0.35 -- seconds between scatters while K2 held
+-- must hold K2 this long before E1/E2/E3 count as modifier combos
+local K2_MOD_DELAY = 0.28
+
+local function k2_mod_active()
+  return k2_down and (util.time() - k2_down_t) >= K2_MOD_DELAY
+end
 
 -- enums
 local outputs = { audio = 1, midi = 2, crow = 3, crow_jf = 4 }
@@ -349,10 +356,11 @@ function key(n,z)
     end
   elseif n == 2 then
     if z == 1 then
-      k2_held = true
+      k2_down = true
+      k2_down_t = util.time()
       k2_used_as_mod = false
       wiggle_target = nil
-      -- new K2 hold: pick a fresh scatter subset on first E3
+      -- new K2 hold: pick a fresh scatter subset on first E3 (after mod delay)
       scatter_targets = nil
       scatter_last_t = 0
       if message then
@@ -361,7 +369,7 @@ function key(n,z)
         redraw()
       end
     else
-      k2_held = false
+      k2_down = false
       wiggle_target = nil
       scatter_targets = nil
       scatter_last_t = 0
@@ -384,8 +392,9 @@ function key(n,z)
 end
 
 function enc(n,d)
+  local mod = k2_mod_active()
   if n == 1 then
-    if k2_held then
+    if mod then
       params:delta("root_note", d)
       k2_used_as_mod = true
       show_param_flash("root", params:string("root_note"))
@@ -394,7 +403,7 @@ function enc(n,d)
       params:delta("cutoff", d)
     end
   elseif n == 2 then
-    if k2_held then
+    if mod then
       k2_used_as_mod = true
       -- sticky target for this K2 hold: under cursor, else random
       if not libc.hasCircle(wiggle_target) then
@@ -416,7 +425,7 @@ function enc(n,d)
       libc.updateCursor(d,0)
     end
   elseif n == 3 then
-    if k2_held then
+    if mod then
       k2_used_as_mod = true
       if libc.circleCount() == 0 then
         show_param_flash("scatter", "—")
